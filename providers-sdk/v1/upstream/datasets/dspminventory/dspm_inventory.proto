@@ -1,0 +1,187 @@
+// Copyright Mondoo, Inc. 2024, 2026
+// SPDX-License-Identifier: BUSL-1.1
+
+syntax = "proto3";
+
+// dspm_inventory is the record schema of the data-inventory dataset: the
+// entities a repository's code declares, their sensitive fields and the
+// table columns they map to, the data stores the repository declares or
+// connects to, and the flows of sensitive fields into sinks.
+//
+// A dataset upload is a sequence of Record messages, each prefixed with its
+// length as a uvarint (protobuf-delimited). The version is in the package
+// name: a breaking change is a new package (v2), never an edited message.
+//
+// Names and classes only. No message has a field for a data value, a sample,
+// a configuration value other than a normalized store identifier, a
+// credential, or a hash of any of them. TestDatasetRecordsCarryNoValues fails
+// when a field whose name suggests one is added.
+package mondoo.datasets.dspm_inventory.v1;
+
+// protolint:disable:next MAX_LINE_LENGTH
+option go_package = "go.mondoo.com/mql/providers-sdk/v1/upstream/datasets/dspminventory";
+
+// Record is one record of the dataset.
+message Record {
+  oneof record {
+    Entity entity = 1;
+    Field field = 2;
+    StoreRef store_ref = 3;
+    Flow flow = 4;
+  }
+}
+
+// TableSource is where an entity's table name came from.
+enum TableSource {
+  TABLE_SOURCE_UNSPECIFIED = 0;
+  // The ORM's own table metadata (a mapping annotation, a table-name method,
+  // a Meta option).
+  TABLE_SOURCE_MAPPING = 1;
+  // A CREATE TABLE statement.
+  TABLE_SOURCE_DDL = 2;
+  // A framework default that is exact and needs nothing outside the file.
+  TABLE_SOURCE_CONVENTION = 3;
+}
+
+// Entity is a declared data-carrying type: a struct, an ORM model or a
+// schema. It carries names only, never a value.
+message Entity {
+  // The type's name as declared.
+  string name = 1;
+  // The language of the declaring file, e.g. "go", "python".
+  string language = 2;
+  // Path of the declaring file, relative to the repository root.
+  string file = 3;
+  // The database table the entity is stored in, as the code names it
+  // (qualified as written). Empty when the code does not name it.
+  string table = 4;
+  // Where table came from. Unspecified when table is empty.
+  TableSource table_source = 5;
+  // The database schema the table is in, when the code qualifies it.
+  string schema = 6;
+  // Whose data the entity holds, e.g. "customer", "employee". A string, so a
+  // new subject needs no schema change.
+  string subject = 7;
+  // 1-based line of the declaration. 0 when unknown.
+  uint32 line = 8;
+}
+
+// Field is a classified field of an entity. It carries names and classes
+// only, never a value.
+message Field {
+  // The declaring entity's name.
+  string entity = 1;
+  // Path of the declaring entity's file, relative to the repository root;
+  // with entity, it names the entity.
+  string entity_file = 2;
+  // The field's name as declared.
+  string name = 3;
+  // The database column the field is stored in, as the code names it. Empty
+  // when the code does not name it.
+  string column = 4;
+  // The data category, e.g. "PII", "PHI", "PCI", "SECRET",
+  // "CUSTOMER_CONTENT", "AI_CONTEXT". A string, so a new category needs no
+  // schema change.
+  string category = 5;
+  // How confident the classification is: "HIGH", "MEDIUM" or "LOW".
+  string confidence = 6;
+  // Path of the file the field is declared in, relative to the repository
+  // root.
+  string file = 7;
+  // 1-based line of the declaration. 0 when unknown.
+  uint32 line = 8;
+}
+
+// StoreRefKind is how a repository names a data store.
+enum StoreRefKind {
+  STORE_REF_KIND_UNSPECIFIED = 0;
+  // Infrastructure as code declares the store (a Terraform resource, a
+  // CloudFormation resource).
+  STORE_REF_KIND_DECLARES = 1;
+  // Configuration holds a connection URL to the store.
+  STORE_REF_KIND_CONNECTS_TO = 2;
+}
+
+// Resolution is how a store's identifier was read.
+enum Resolution {
+  RESOLUTION_UNSPECIFIED = 0;
+  // A literal in the declaring file.
+  RESOLUTION_LITERAL = 1;
+  // A variable set in an auto-loaded Terraform .tfvars file.
+  RESOLUTION_TFVARS = 2;
+  // Composed from separate adapter, host, port and database settings.
+  RESOLUTION_FIELDS = 3;
+  // The default of a placeholder (${NAME:default}); the deployed value may
+  // override it.
+  RESOLUTION_PLACEHOLDER_DEFAULT = 4;
+}
+
+// UnresolvedReason is why a store reference has no identifier.
+enum UnresolvedReason {
+  UNRESOLVED_REASON_UNSPECIFIED = 0;
+  // The resource sets no name; the cloud generates one.
+  UNRESOLVED_REASON_OMITTED = 1;
+  // The name is an expression that cannot be read without planning (a module
+  // output, a generated id, a variable with no value).
+  UNRESOLVED_REASON_EXPRESSION = 2;
+  // The name is a CloudFormation intrinsic function, evaluated at deploy
+  // time.
+  UNRESOLVED_REASON_INTRINSIC = 3;
+  // The value is written in ERB, evaluated when the application boots.
+  UNRESOLVED_REASON_ERB = 4;
+}
+
+// StoreRef is one data store a repository names. The producer normalizes a
+// connection URL before it reaches this message: user information, the
+// query and the fragment are removed, so no credential can be expressed.
+message StoreRef {
+  StoreRefKind kind = 1;
+  // The store's normalized identifier: a bucket or instance name, or for a
+  // connection URL scheme://host[:port][/database]. Empty when not resolved.
+  string identifier = 2;
+  // The reduced parts of a connection URL.
+  string scheme = 3;
+  string host = 4;
+  uint32 port = 5;
+  string database = 6;
+  // The declaring resource's address, module-qualified
+  // (module.data.aws_s3_bucket.exports), or a CloudFormation logical id.
+  string resource_address = 7;
+  // The declaring resource's type, e.g. "aws_s3_bucket",
+  // "AWS::S3::Bucket".
+  string resource_type = 8;
+  // The directory of the root module the resource is applied from, relative
+  // to the repository root.
+  string root_module_dir = 9;
+  // False when the identifier could not be read; unresolved_reason says why.
+  bool resolved = 10;
+  // How the identifier was read. Unspecified when not resolved.
+  Resolution resolution = 11;
+  // Path of the file the reference is in, relative to the repository root.
+  string file = 12;
+  // 1-based line of the reference. 0 when unknown.
+  uint32 line = 13;
+  // Why the reference is not resolved. Unspecified when resolved.
+  UnresolvedReason unresolved_reason = 14;
+}
+
+// Flow is a sensitive field reaching a sink, as a code finding reports it.
+message Flow {
+  // The rule that reported the flow.
+  string rule_id = 1;
+  // The fingerprint of the finding that reported the flow, the key that
+  // joins this record to the finding in a findings upload.
+  string finding_fingerprint = 2;
+  // The field that flows, by name.
+  string field = 3;
+  // The field's entity, by name. Empty when the finding does not say.
+  string entity = 4;
+  // The field's data category, as on Field.category.
+  string category = 5;
+  // The sink class, e.g. "logs", "egress", "persistence", "response".
+  string sink = 6;
+  // Path of the file the sink is in, relative to the repository root.
+  string file = 7;
+  // 1-based line of the sink. 0 when unknown.
+  uint32 line = 8;
+}
